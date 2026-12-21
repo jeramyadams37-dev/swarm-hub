@@ -201,3 +201,30 @@ Key facts implemented:
 - Signed release APK only if SWARMHUB_KEYSTORE_BASE64 /
   SWARMHUB_KEYSTORE_PASSWORD / SWARMHUB_KEY_ALIAS / SWARMHUB_KEY_PASSWORD
   secrets are set on the repo; otherwise the Release carries the debug APK.
+
+## v0.2.1 fix (Dec 21, 2026) — why the first v0.2 CI build failed
+
+Run 50902727707 failed at "Generate the Android project and sync the
+app into it". Root cause was NOT the plugin code: the repo's
+`.gitignore` had a bare `android/` rule, which matches a directory
+named `android` at ANY depth — including `plugins/swarmhub-lan/android/`.
+So when the v0.2 source was committed with `git add -A`, the LAN
+plugin's entire native Android side (build.gradle, AndroidManifest.xml,
+SwarmLanPlugin.kt, proguard-rules.pro) was silently never committed.
+The files were in the source zip and on disk locally, which is why
+local `cap sync` passed. In CI's fresh clone the directory simply
+didn't exist, and Capacitor died with:
+
+    [error] Error: ENOENT: no such file or directory, scandir
+    '<repo>/plugins/swarmhub-lan/android/src/main'
+    ✖ update android - failed!
+
+(Verified two ways: the GitHub repo tree at the v0.2 commit contains
+only `package.json` + `src/` under plugins/swarmhub-lan, and removing
+that one directory from a known-good local copy reproduces the exact
+error; restoring it makes `cap add android` + `cap sync android` pass.)
+
+Fix: `.gitignore` now anchors the rule to the repo root (`/android/`),
+so only the generated top-level android/ project is ignored. Version
+bumped to 0.2.1 / versionCode 4 so the fixed build is distinguishable.
+No app or plugin code changed.

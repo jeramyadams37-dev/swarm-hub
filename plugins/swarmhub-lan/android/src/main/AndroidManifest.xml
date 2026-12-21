@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Swarm Hub Hotspot Mode: plain UDP sockets on the local WiFi /
+         hotspot LAN. INTERNET covers socket use on Android (normal,
+         install-time permission). CHANGE_WIFI_MULTICAST_STATE lets the
+         plugin hold a WifiManager.MulticastLock so broadcast/multicast
+         packets are actually delivered while the radio power-saves. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+</manifest>

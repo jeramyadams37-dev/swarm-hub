@@ -1,5 +1,9 @@
 node_modules/
 dist/
-android/
+# Anchored to the repo root on purpose: a bare "android/" also matched
+# plugins/swarmhub-lan/android/ (the LAN plugin's native sources) and
+# silently dropped them from the v0.2 commit, which broke CI's
+# `cap add android` (ENOENT .../plugins/swarmhub-lan/android/src/main).
+/android/
 *.keystore
 .gradle/

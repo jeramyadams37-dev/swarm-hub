@@ -3,7 +3,7 @@ name: Build Swarm Hub APK
 # Same pattern as RoadHouse/AutoHustle: push the code (or run this
 # workflow by hand) and GitHub builds the APK — no Android SDK needed
 # on the phone. Download the finished APK from the run's Artifacts
-# section, or from the v0.2 GitHub Release (manual runs only).
+# section, or from the v0.2.1 GitHub Release (manual runs only).
 
 on:
   workflow_dispatch:
@@ -85,17 +85,17 @@ jobs:
              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 
       # The generated android/ project defaults to versionCode 1 /
-      # versionName "1.0". Stamp this release's version (0.2.0, code 3)
+      # versionName "1.0". Stamp this release's version (0.2.1, code 4)
       # into it so the installed app is distinguishable from v0.1.x.
-      - name: Set the app version (0.2.0 / versionCode 3)
+      - name: Set the app version (0.2.1 / versionCode 4)
         run: |
           set -e
           GRADLE=android/app/build.gradle
           test -f "$GRADLE"
           grep -q 'versionCode 1' "$GRADLE"
           grep -q 'versionName "1.0"' "$GRADLE"
-          sed -i 's/versionCode 1/versionCode 3/' "$GRADLE"
-          sed -i 's/versionName "1.0"/versionName "0.2.0"/' "$GRADLE"
+          sed -i 's/versionCode 1/versionCode 4/' "$GRADLE"
+          sed -i 's/versionName "1.0"/versionName "0.2.1"/' "$GRADLE"
           grep -E 'versionCode|versionName' "$GRADLE"
 
       # The android/ project is generated fresh on every run. The
@@ -194,7 +194,7 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      # Manual runs publish the v0.2 GitHub Release: the signed release
+      # Manual runs publish the v0.2.1 GitHub Release: the signed release
       # APK when signing secrets exist, otherwise the debug APK (still
       # installable). The file is renamed to SwarmHub.apk for the
       # Release page.
@@ -209,14 +209,17 @@ jobs:
           fi
           ls -la build
 
-      - name: Publish the v0.2 GitHub Release
+      - name: Publish the v0.2.1 GitHub Release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2
-          name: Swarm Hub v0.2
+          tag_name: v0.2.1
+          name: Swarm Hub v0.2.1
           body: |
-            Swarm Hub v0.2 — adds Hotspot Mode: phones on the same
+            Swarm Hub v0.2.1 — same Hotspot Mode release as v0.2, with
+            the CI fix that restores the LAN plugin's native Android
+            sources (they were dropped from the v0.2 commit by an
+            over-broad .gitignore rule). Hotspot Mode: phones on the same
             WiFi/hotspot discover each other and chat entirely on the
             local network. No LoRa node, no internet. LAN chats are
             plain text on that local network (see BUILD-NOTES.md).
