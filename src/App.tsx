@@ -20,8 +20,13 @@ import {
   type StoredContact,
   type StoredMessage,
 } from './store';
+import { HotspotSwarm, type HotspotStatus } from './hotspot/hotspot';
+import { MAX_TEXT_LEN as LAN_MAX_TEXT_LEN, type LanPeer } from './hotspot/protocol';
 
-type Tab = 'connect' | 'chats' | 'settings';
+type Tab = 'connect' | 'hotspot' | 'chats' | 'settings';
+
+/** Conversation key for Hotspot Mode chats — kept apart from MeshCore chats. */
+const lanKey = (deviceId: string) => `lan:${deviceId}`;
 
 const US_PRESET = '910.525 MHz · SF7 · BW 62.5 · CR 5';
 const BUILD_GUIDE_URL = 'https://github.com/jeramyadams37-dev/swarm-hub';
@@ -51,6 +56,25 @@ function fmtDay(ts: number): string {
   if (!ts) return '';
   return new Date(ts * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
+function fmtAgo(msEpoch: number): string {
+  const secs = Math.max(0, Math.round((Date.now() - msEpoch) / 1000));
+  if (secs < 5) return 'just now';
+  if (secs < 60) return `${secs}s ago`;
+  return `${Math.floor(secs / 60)}m ago`;
+}
+function lanStatusLabel(m: StoredMessage): string {
+  if (!m.outgoing) return '';
+  switch (m.status) {
+    case 'pending':
+      return ' · sending…';
+    case 'sent':
+      return ' · delivered';
+    case 'failed':
+      return ' · not delivered';
+    default:
+      return '';
+  }
+}
 
 export default function App() {
   const clientRef = useRef<MeshCoreClient | null>(null);
@@ -75,6 +99,22 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState('');
   const [nameDraft, setNameDraft] = useState('');
+
+  // ---- Hotspot Mode (local LAN swarm) ----
+  const swarmRef = useRef<HotspotSwarm | null>(null);
+  const [hsStatus, setHsStatus] = useState<HotspotStatus>('off');
+  const [hsError, setHsError] = useState('');
+  const [peers, setPeers] = useState<LanPeer[]>([]);
+  const [openLanId, setOpenLanId] = useState<string | null>(null);
+  const [lanDraft, setLanDraft] = useState('');
+  const [lanSendError, setLanSendError] = useState('');
+  const [lanNameDraft, setLanNameDraft] = useState('');
+  const [, setNowTick] = useState(0);
+
+  const lanDisplayName = useCallback((): string => {
+    const s = loadSettings();
+    return s.lanName.trim() || s.nodeName.trim() || 'Swarm Hub user';
+  }, []);
 
   useEffect(() => saveContacts(contacts), [contacts]);
   useEffect(() => saveMessages(messages), [messages]);
@@ -101,6 +141,100 @@ export default function App() {
   const appendMessage = useCallback((m: StoredMessage) => {
     setMessages((prev) => [...prev, m]);
   }, []);
+
+  // The Hotspot Mode swarm is created lazily on first use (it needs the
+  // persisted device id). appendMessage above must exist first — the
+  // swarm's onMessage callback writes incoming LAN chats through it.
+  const getSwarm = useCallback((): HotspotSwarm => {
+    if (!swarmRef.current) {
+      let s = loadSettings();
+      if (!s.deviceId) {
+        s = { ...s, deviceId: `dev-${newMessageId()}` };
+        saveSettings(s);
+      }
+      swarmRef.current = new HotspotSwarm(s.deviceId, lanDisplayName, {
+        onPeersChanged: (p) => setPeers(p),
+        onStatusChange: (status, detail) => {
+          setHsStatus(status);
+          if (status === 'error' && detail) setHsError(detail);
+          if (status === 'starting' || status === 'on') setHsError('');
+        },
+        onMessage: (peer, text) => {
+          appendMessage({
+            id: newMessageId(),
+            contactKeyHex: lanKey(peer.deviceId),
+            outgoing: false,
+            text,
+            timestamp: Math.floor(Date.now() / 1000),
+            status: 'received',
+          });
+        },
+      });
+    }
+    return swarmRef.current;
+  }, [lanDisplayName, appendMessage]);
+
+  const doHotspotToggle = useCallback(async () => {
+    const swarm = getSwarm();
+    if (hsStatus === 'on' || hsStatus === 'starting') {
+      await swarm.stop();
+      setOpenLanId(null);
+    } else {
+      setHsError('');
+      await swarm.start().catch(() => undefined); // error surfaces via onStatusChange
+    }
+  }, [getSwarm, hsStatus]);
+
+  const openLanPeer = openLanId ? peers.find((p) => p.deviceId === openLanId) : undefined;
+  const openLanMessages = useMemo(
+    () =>
+      openLanId
+        ? messages
+            .filter((m) => m.contactKeyHex === lanKey(openLanId))
+            .sort((a, b) => a.timestamp - b.timestamp)
+        : [],
+    [messages, openLanId],
+  );
+
+  const doLanSend = useCallback(async () => {
+    const text = lanDraft.trim();
+    if (!text || !openLanId) return;
+    const peer = getSwarm().peers().find((p) => p.deviceId === openLanId);
+    if (!peer) {
+      setLanSendError('That person is not on the network right now — they may have left or lost WiFi.');
+      return;
+    }
+    setLanSendError('');
+    const msg: StoredMessage = {
+      id: newMessageId(),
+      contactKeyHex: lanKey(openLanId),
+      outgoing: true,
+      text,
+      timestamp: Math.floor(Date.now() / 1000),
+      status: 'pending',
+    };
+    appendMessage(msg);
+    setLanDraft('');
+    const delivered = await getSwarm().sendText(peer, text);
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, status: delivered ? 'sent' : 'failed' } : m)),
+    );
+    if (!delivered) {
+      setLanSendError('Not delivered — no answer from their phone. It may be asleep or off the network.');
+    }
+  }, [lanDraft, openLanId, getSwarm, appendMessage]);
+
+  // Keep "last seen" labels fresh while the Hotspot tab is open.
+  useEffect(() => {
+    if (tab !== 'hotspot') return;
+    const t = setInterval(() => setNowTick((n) => n + 1), 5000);
+    return () => clearInterval(t);
+  }, [tab]);
+
+  const applyLanName = useCallback(() => {
+    const s = loadSettings();
+    saveSettings({ ...s, lanName: lanNameDraft.trim() });
+  }, [lanNameDraft]);
 
   // Wire client events once.
   useEffect(() => {
@@ -159,6 +293,7 @@ export default function App() {
     void isBluetoothEnabled().then(setBtOn);
     const s = loadSettings();
     if (s.nodeName) setNameDraft(s.nodeName);
+    if (s.lanName) setLanNameDraft(s.lanName);
   }, []);
 
   const doScan = useCallback(async () => {
@@ -261,7 +396,7 @@ export default function App() {
   const applyNodeName = useCallback(async () => {
     const name = nameDraft.trim();
     if (!name) return;
-    saveSettings({ nodeName: name });
+    saveSettings({ ...loadSettings(), nodeName: name });
     if (connState === 'connected') {
       await client.setAdvertName(name).catch(() => undefined);
       setNodeName(name);
@@ -353,6 +488,131 @@ export default function App() {
                 </button>
               </div>
             )}
+          </section>
+        )}
+
+        {tab === 'hotspot' && !openLanId && (
+          <section>
+            <h2>Hotspot Mode — local swarm</h2>
+            <div className="card">
+              <div className="kv">
+                <span>On this network</span>
+                <b>
+                  {hsStatus === 'on'
+                    ? `${peers.length} ${peers.length === 1 ? 'person' : 'people'} + you`
+                    : '—'}
+                </b>
+              </div>
+              <div className="kv">
+                <span>Status</span>
+                <b>
+                  {hsStatus === 'on'
+                    ? 'In the swarm'
+                    : hsStatus === 'starting'
+                      ? 'Joining…'
+                      : hsStatus === 'error'
+                        ? 'Could not join'
+                        : 'Not joined'}
+                </b>
+              </div>
+              <div className="kv">
+                <span>You appear as</span>
+                <b>{lanDisplayName()}</b>
+              </div>
+              <button className="primary" onClick={() => void doHotspotToggle()} disabled={hsStatus === 'starting'}>
+                {hsStatus === 'on' ? 'Leave the swarm' : 'Join the local swarm'}
+              </button>
+              {hsError && <div className="card warn">{hsError}</div>}
+            </div>
+            {hsStatus !== 'on' && (
+              <p className="muted">
+                Turn on your hotspot (or join the same WiFi), open Swarm Hub on the other phones,
+                and you'll see each other here. Range is WiFi range — this is your local bubble.
+                No LoRa node and no internet needed.
+              </p>
+            )}
+            {hsStatus === 'on' && peers.length === 0 && (
+              <p className="muted">
+                You're in — nobody else yet. Other phones need Swarm Hub open on THIS network with
+                Hotspot Mode joined. People appear within a few seconds of joining and drop off
+                about 15 seconds after they leave.
+              </p>
+            )}
+            <div className="convo-list">
+              {peers.map((p) => {
+                const last = messages
+                  .filter((m) => m.contactKeyHex === lanKey(p.deviceId))
+                  .sort((a, b) => a.timestamp - b.timestamp)
+                  .pop();
+                return (
+                  <button key={p.deviceId} className="convo" onClick={() => setOpenLanId(p.deviceId)}>
+                    <span className="convo-name">{p.name}</span>
+                    <span className="convo-type">Hotspot · seen {fmtAgo(p.lastSeen)}</span>
+                    <span className="convo-last">
+                      {last ? `${last.outgoing ? 'You: ' : ''}${last.text}` : 'No messages yet'}
+                    </span>
+                    <span className="convo-time">{last ? fmtDay(last.timestamp) : ''}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="muted small">
+              Honest fine print: Hotspot chats travel in plain text on this local network — anyone
+              else on the same WiFi/hotspot could read them. Nothing leaves this network, and
+              nothing is stored anywhere but the phones in the chat.
+            </p>
+          </section>
+        )}
+
+        {tab === 'hotspot' && openLanId && (
+          <section className="thread">
+            <div className="thread-head">
+              <button
+                className="ghost"
+                onClick={() => {
+                  setOpenLanId(null);
+                  setLanSendError('');
+                }}
+              >
+                ← Hotspot
+              </button>
+              <div>
+                <div className="thread-name">{openLanPeer ? openLanPeer.name : 'Hotspot chat'}</div>
+                <div className="muted small">
+                  {openLanPeer
+                    ? `On this network · seen ${fmtAgo(openLanPeer.lastSeen)}`
+                    : 'Not on the network right now'}
+                </div>
+              </div>
+            </div>
+            <div className="thread-msgs">
+              {openLanMessages.map((m) => (
+                <div key={m.id} className={`bubble ${m.outgoing ? 'out' : 'in'}`}>
+                  <div>{m.text}</div>
+                  <div className="bubble-meta">
+                    {fmtTime(m.timestamp)}
+                    {lanStatusLabel(m)}
+                  </div>
+                </div>
+              ))}
+              {openLanMessages.length === 0 && <p className="muted">No messages in this chat yet.</p>}
+            </div>
+            {lanSendError && <div className="card warn">{lanSendError}</div>}
+            <div className="compose">
+              <input
+                value={lanDraft}
+                onChange={(e) => setLanDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void doLanSend();
+                }}
+                placeholder={hsStatus === 'on' ? 'Message (local network only)' : 'Join the swarm to send'}
+                maxLength={LAN_MAX_TEXT_LEN}
+                disabled={hsStatus !== 'on'}
+              />
+              <button className="primary" onClick={() => void doLanSend()} disabled={!lanDraft.trim() || hsStatus !== 'on'}>
+                Send
+              </button>
+            </div>
           </section>
         )}
 
@@ -449,6 +709,19 @@ export default function App() {
               </div>
             </div>
             <div className="card">
+              <label className="field-label">Your Hotspot Mode name</label>
+              <p className="muted small">
+                The name other phones see in Hotspot Mode on your local network. Leave blank to use
+                your node name. It is announced only on your own WiFi/hotspot — nowhere else.
+              </p>
+              <div className="row">
+                <input value={lanNameDraft} onChange={(e) => setLanNameDraft(e.target.value)} maxLength={32} placeholder="Jeramy" />
+                <button className="primary" onClick={applyLanName}>
+                  Save
+                </button>
+              </div>
+            </div>
+            <div className="card">
               <div className="kv">
                 <span>US radio preset</span>
                 <b>{US_PRESET}</b>
@@ -475,8 +748,9 @@ export default function App() {
             <div className="card">
               <p className="muted small">
                 Privacy: chats and contacts are stored only on this phone. Swarm Hub has no
-                account, no cloud and no telemetry. The stock MeshCore app always works as a
-                fallback.
+                account, no cloud and no telemetry. Hotspot Mode chats stay on your local
+                network and are sent in plain text there — anyone else on the same WiFi could
+                read them. The stock MeshCore app always works as a fallback.
               </p>
             </div>
           </section>
@@ -486,6 +760,15 @@ export default function App() {
       <nav className="tabbar">
         <button className={tab === 'connect' ? 'active' : ''} onClick={() => setTab('connect')}>
           📡 Connect
+        </button>
+        <button
+          className={tab === 'hotspot' ? 'active' : ''}
+          onClick={() => {
+            setTab('hotspot');
+            setOpenLanId(null);
+          }}
+        >
+          🌐 Hotspot
         </button>
         <button
           className={tab === 'chats' ? 'active' : ''}

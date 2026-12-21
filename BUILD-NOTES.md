@@ -1,9 +1,117 @@
-# Swarm Hub — BUILD NOTES (v0.1)
+# Swarm Hub — BUILD NOTES (v0.2)
 
 **What this is:** a standalone AtotheI app (Capacitor + Vite + React, appId
 `com.atothei.swarmhub`) that pairs with a MeshCore companion LoRa node over
 Bluetooth LE and texts over the mesh. Hardware build guide (blueprints,
 parts, flashing, repeater, room server) lives in `SWARM-HUB-BUILD.md`.
+
+## v0.2 — Hotspot Mode (new in this build)
+
+A second, independent way to swarm — Jeramy's original idea: **the
+cellphone hotspot + connected devices as nodes.** No LoRa node, no
+internet. Phones running Swarm Hub on the same WiFi LAN (usually
+Jeramy's own hotspot) discover each other and chat entirely locally.
+
+**How it works**
+
+- **Transport:** a WebView cannot open raw UDP/TCP sockets, so v0.2
+  ships a minimal local Capacitor plugin, `plugins/swarmhub-lan/`
+  (package `swarmhub-lan`, referenced from package.json via `file:`).
+  Its Kotlin side (`SwarmLanPlugin`) does exactly three things: bind a
+  broadcast-capable `DatagramSocket`, hold a `WifiManager.MulticastLock`
+  while running, and shuttle UTF-8 datagrams to/from JS (`start` /
+  `send` / `stop` + a `packet` event). No maintained Capacitor 8 UDP
+  plugin with broadcast + multicast-lock support could be verified, so
+  the plugin is hand-rolled but deliberately dumb — **all protocol
+  logic lives in the web layer** (`src/hotspot/protocol.ts`), where it
+  is unit-tested. Verified locally: `cap add android` + `cap sync`
+  discover the plugin and register `com.atothei.swarmhub.lan.SwarmLanPlugin`
+  in the generated project (the Kotlin compile itself happens in CI —
+  this VM has no Android SDK/JDK).
+- **Protocol (all UDP, port 47654):** small JSON packets.
+  `hello` — broadcast every 4 s to 255.255.255.255 AND each subnet
+  broadcast address (some hotspots swallow the global one), carrying
+  display name + a stable per-install device id. Peers expire after
+  15 s of silence; `bye` on Leave removes a peer instantly.
+  `msg` — UDP unicast to the peer's LAN address. `ack` — the receiver's
+  app answers with the same msgId; **a message only shows "delivered"
+  if its ack comes back within 4 s, otherwise it shows "not
+  delivered."** No fake ticks for peers that wandered off. Delivery is
+  best-effort LAN UDP — usually instant, never guaranteed, and the UI
+  says so.
+- **UI:** new **Hotspot** tab: status card ("On this network: N people
+  + you", your announced name), Join/Leave button, peer list with
+  last-seen times, tap a peer → chat thread. Hotspot conversations are
+  stored on-device in the same local store as mesh chats but under
+  separate `lan:<deviceId>` keys, so the two worlds never mix.
+  Display name: Settings → "Your Hotspot Mode name" (falls back to the
+  node name).
+- **Permissions:** the plugin manifest declares INTERNET,
+  ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE and
+  CHANGE_WIFI_MULTICAST_STATE; the CI workflow additionally injects
+  those plus NEARBY_WIFI_DEVICES into the app manifest (same pattern as
+  the BLE permissions). Raw-socket discovery needs **no runtime
+  permission grant** — INTERNET is install-time, and the multicast lock
+  permission is install-time too. Honest Android notes: Android 13+
+  pushes WiFi work toward NEARBY_WIFI_DEVICES for WiFi *framework*
+  APIs (scanning, WifiManager peer discovery) — Hotspot Mode uses raw
+  sockets, not those APIs, so it is declared for policy headroom, not
+  because the code calls it. Some phones throttle or drop broadcast
+  when the screen sleeps or battery-saver is on; a peer that sleeps
+  deep can look "gone" until it wakes and says hello again. Hotspot
+  clients on some carriers/phones get client-isolated — if two phones
+  on the same hotspot never see each other, that is the first suspect
+  (try a home WiFi LAN to compare).
+- **Privacy:** Hotspot traffic is **plaintext on the local network** —
+  anyone else on the same WiFi/hotspot could read it. That is stated
+  in the app (Hotspot tab fine print + Settings) and here. Encryption
+  is a later step. Nothing leaves the LAN; there is still no account,
+  no cloud, no telemetry.
+
+**What is verified (v0.2)**
+
+- Web bundle builds clean; **33 unit tests pass** — the 19 MeshCore
+  tests from v0.1 plus 14 new LAN protocol tests: packet encode/decode
+  round-trips, strict rejection of malformed/wrong-version/missing-field
+  packets, peer add/refresh/expire/bye, self-exclusion, and ack
+  delivered-vs-timeout honesty.
+- Capacitor plugin wiring verified locally via `cap add android` +
+  `cap sync android` (module `:swarmhub-lan` included in the generated
+  project, plugin class registered). Generated `android/` was removed
+  afterwards — CI still generates it fresh, same as before.
+
+**What needs two physical phones to verify (NOT yet verified)**
+
+- Discovery across a **real hotspot**: phone 1 hotspot ON, phone 2
+  joined to it, both in Hotspot Mode — do they see each other?
+- Chat both ways on the hotspot, including the delivered / not-delivered
+  behaviour when one phone turns its WiFi off mid-chat.
+- Android multicast/broadcast quirks on the Moto G 2025 specifically:
+  does broadcast receive stay alive with the screen off? Does the
+  hotspot's client isolation (if any) block peer traffic?
+- The Kotlin plugin compiling in CI (first v0.2 Actions run) — the
+  gradle file mirrors bluetooth-le's, which builds, but this exact
+  module has not compiled anywhere yet.
+
+**Exact test steps for Jeramy (two phones)**
+
+1. Install the v0.2 APK on both phones.
+2. Phone 1: turn ON the mobile hotspot. Phone 2: join that hotspot's
+   WiFi. (Both phones must be on the SAME network — phone 1 counts as
+   on it automatically as the hotspot host.)
+3. Both phones: open Swarm Hub → **Hotspot** tab → **Join the local
+   swarm**. Set different names first under Settings → "Your Hotspot
+   Mode name" so you can tell them apart.
+4. Within ~5 seconds each phone should list the other under "On this
+   network". Tap the name → send a message → it should flip to
+   "delivered". Reply from the other phone.
+5. On phone 2, turn WiFi OFF, wait ~15 seconds: phone 1 should drop
+   phone 2 from the list. Send anyway → the message must end up
+   "not delivered", never "delivered".
+6. Phone 2 WiFi back on → it should reappear within a few seconds.
+7. Report back: did they see each other at all (client isolation?),
+   did delivery ticks behave, did anyone vanish while their screen
+   was off. That decides the v0.3 fixes.
 
 ## Protocol sources (nothing invented)
 

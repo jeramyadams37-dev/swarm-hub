@@ -3,7 +3,7 @@ name: Build Swarm Hub APK
 # Same pattern as RoadHouse/AutoHustle: push the code (or run this
 # workflow by hand) and GitHub builds the APK — no Android SDK needed
 # on the phone. Download the finished APK from the run's Artifacts
-# section, or from the v0.1 GitHub Release (manual runs only).
+# section, or from the v0.2 GitHub Release (manual runs only).
 
 on:
   workflow_dispatch:
@@ -85,17 +85,17 @@ jobs:
              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 
       # The generated android/ project defaults to versionCode 1 /
-      # versionName "1.0". Stamp this release's version (0.1.1, code 2)
-      # into it so the installed app is distinguishable from v0.1.
-      - name: Set the app version (0.1.1 / versionCode 2)
+      # versionName "1.0". Stamp this release's version (0.2.0, code 3)
+      # into it so the installed app is distinguishable from v0.1.x.
+      - name: Set the app version (0.2.0 / versionCode 3)
         run: |
           set -e
           GRADLE=android/app/build.gradle
           test -f "$GRADLE"
           grep -q 'versionCode 1' "$GRADLE"
           grep -q 'versionName "1.0"' "$GRADLE"
-          sed -i 's/versionCode 1/versionCode 2/' "$GRADLE"
-          sed -i 's/versionName "1.0"/versionName "0.1.1"/' "$GRADLE"
+          sed -i 's/versionCode 1/versionCode 3/' "$GRADLE"
+          sed -i 's/versionName "1.0"/versionName "0.2.0"/' "$GRADLE"
           grep -E 'versionCode|versionName' "$GRADLE"
 
       # The android/ project is generated fresh on every run. The
@@ -110,6 +110,31 @@ jobs:
           MANIFEST=android/app/src/main/AndroidManifest.xml
           test -f "$MANIFEST"
           for PERM in android.permission.BLUETOOTH_SCAN android.permission.BLUETOOTH_CONNECT android.permission.BLUETOOTH android.permission.BLUETOOTH_ADMIN android.permission.ACCESS_FINE_LOCATION; do
+            if grep -q "$PERM" "$MANIFEST"; then
+              echo "already declared: $PERM"
+            else
+              sed -i "s|</manifest>|    <uses-permission android:name=\"$PERM\" />\n</manifest>|" "$MANIFEST"
+              echo "declared: $PERM"
+            fi
+          done
+          grep "uses-permission" "$MANIFEST"
+
+      # Hotspot Mode (v0.2): the swarmhub-lan plugin's own manifest
+      # already declares INTERNET + the WiFi state/multicast pair, but
+      # inject the full LAN set into the APP manifest too so it is
+      # correct no matter what — INTERNET (sockets), ACCESS_NETWORK_STATE
+      # / ACCESS_WIFI_STATE (interface + broadcast info),
+      # CHANGE_WIFI_MULTICAST_STATE (the multicast lock that makes
+      # broadcast receive reliable), and NEARBY_WIFI_DEVICES (Android
+      # 13+'s WiFi permission family; raw-socket discovery itself needs
+      # no runtime grant, but declaring it keeps the app on the right
+      # side of newer-Android WiFi policy). Idempotent, same as above.
+      - name: Declare WiFi / LAN permissions in the Android manifest
+        run: |
+          set -e
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          test -f "$MANIFEST"
+          for PERM in android.permission.INTERNET android.permission.ACCESS_NETWORK_STATE android.permission.ACCESS_WIFI_STATE android.permission.CHANGE_WIFI_MULTICAST_STATE android.permission.NEARBY_WIFI_DEVICES; do
             if grep -q "$PERM" "$MANIFEST"; then
               echo "already declared: $PERM"
             else
@@ -169,7 +194,7 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      # Manual runs publish the v0.1 GitHub Release: the signed release
+      # Manual runs publish the v0.2 GitHub Release: the signed release
       # APK when signing secrets exist, otherwise the debug APK (still
       # installable). The file is renamed to SwarmHub.apk for the
       # Release page.
@@ -184,16 +209,18 @@ jobs:
           fi
           ls -la build
 
-      - name: Publish the v0.1 GitHub Release
+      - name: Publish the v0.2 GitHub Release
         if: github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1
-          name: Swarm Hub v0.1
+          tag_name: v0.2
+          name: Swarm Hub v0.2
           body: |
-            Swarm Hub v0.1 — first build. Pair a MeshCore companion node
-            over Bluetooth LE and text over the LoRa mesh. Chats live on
-            the phone only. See BUILD-NOTES.md for what is verified and
-            what still needs a physical node.
+            Swarm Hub v0.2 — adds Hotspot Mode: phones on the same
+            WiFi/hotspot discover each other and chat entirely on the
+            local network. No LoRa node, no internet. LAN chats are
+            plain text on that local network (see BUILD-NOTES.md).
+            MeshCore node mode from v0.1 is unchanged. Chats live on
+            the phone only.
           files: build/SwarmHub.apk
           fail_on_unmatched_files: true

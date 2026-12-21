@@ -1,7 +1,8 @@
 /**
  * On-device-only storage. Messages, contacts and settings live in
- * localStorage on this phone and are NEVER sent anywhere — the only network
- * this app ever touches is the Bluetooth link to your own radio.
+ * localStorage on this phone and are NEVER sent anywhere — the only
+ * networks this app ever touches are the Bluetooth link to your own
+ * radio and, in Hotspot Mode, your own local WiFi/hotspot LAN.
  */
 
 export interface StoredContact {
@@ -23,6 +24,8 @@ export interface StoredMessage {
 
 export interface Settings {
   nodeName: string; // last known node name (display)
+  lanName: string; // display name announced on the Hotspot Mode LAN ('' = fall back to nodeName)
+  deviceId: string; // stable per-install id for Hotspot Mode discovery (generated once)
 }
 
 const K_CONTACTS = 'swarmhub.contacts.v1';
@@ -58,7 +61,8 @@ export function saveMessages(m: StoredMessage[]): void {
   write(K_MESSAGES, m);
 }
 export function loadSettings(): Settings {
-  return read<Settings>(K_SETTINGS, { nodeName: '' });
+  // Merge over defaults so settings saved by older versions still load.
+  return { nodeName: '', lanName: '', deviceId: '', ...read<Partial<Settings>>(K_SETTINGS, {}) };
 }
 export function saveSettings(s: Settings): void {
   write(K_SETTINGS, s);
