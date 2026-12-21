@@ -64,6 +64,40 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      # Capacitor generates the android/ project with its own default
+      # launcher icon. The Swarm Hub icon set lives in this repo under
+      # icon/res/ (mirrors the android res/ layout: ic_launcher.png,
+      # ic_launcher_round.png, and ic_launcher_foreground.png at every
+      # density, the adaptive-icon XMLs, and the background color), so
+      # copy it over the generated res/ before anything is built —
+      # both APK builds below then carry the Swarm Hub icon. (Same
+      # pattern as the RoadHouse app.) Master art: icon/icon-1024.png,
+      # also at resources/icon.png for @capacitor/assets.
+      - name: Apply the Swarm Hub app icon
+        run: |
+          set -e
+          cp -r icon/res/. android/app/src/main/res/
+          ls android/app/src/main/res/mipmap-mdpi/ic_launcher.png \
+             android/app/src/main/res/mipmap-hdpi/ic_launcher.png \
+             android/app/src/main/res/mipmap-xhdpi/ic_launcher.png \
+             android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png \
+             android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png \
+             android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+
+      # The generated android/ project defaults to versionCode 1 /
+      # versionName "1.0". Stamp this release's version (0.1.1, code 2)
+      # into it so the installed app is distinguishable from v0.1.
+      - name: Set the app version (0.1.1 / versionCode 2)
+        run: |
+          set -e
+          GRADLE=android/app/build.gradle
+          test -f "$GRADLE"
+          grep -q 'versionCode 1' "$GRADLE"
+          grep -q 'versionName "1.0"' "$GRADLE"
+          sed -i 's/versionCode 1/versionCode 2/' "$GRADLE"
+          sed -i 's/versionName "1.0"/versionName "0.1.1"/' "$GRADLE"
+          grep -E 'versionCode|versionName' "$GRADLE"
+
       # The android/ project is generated fresh on every run. The
       # bluetooth-le plugin declares the modern Bluetooth permissions
       # itself, but the legacy pair (needed for BLE scan on Android 11
