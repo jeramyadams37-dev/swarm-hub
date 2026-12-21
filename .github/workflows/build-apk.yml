@@ -1,0 +1,165 @@
+name: Build Swarm Hub APK
+
+# Same pattern as RoadHouse/AutoHustle: push the code (or run this
+# workflow by hand) and GitHub builds the APK — no Android SDK needed
+# on the phone. Download the finished APK from the run's Artifacts
+# section, or from the v0.1 GitHub Release (manual runs only).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # The ubuntu-latest runner ships the Android SDK pre-installed;
+      # use it directly (same lesson as RoadHouse: the third-party SDK
+      # setup action failed on license output). Accept licenses and
+      # install the platform/build-tools Capacitor 8 compiles against
+      # if they are missing.
+      - name: Set up the Android SDK (pre-installed on the runner)
+        run: |
+          set -e
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$ANDROID_HOME/platforms/android-36" ] || [ ! -d "$ANDROID_HOME/build-tools/36.0.0" ]; then
+              "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+            fi
+          fi
+          ls "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/build-tools"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run protocol unit tests
+        run: npm test
+
+      - name: Build the web bundle
+        run: npm run build
+
+      - name: Generate the Android project and sync the app into it
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      # The android/ project is generated fresh on every run. The
+      # bluetooth-le plugin declares the modern Bluetooth permissions
+      # itself, but the legacy pair (needed for BLE scan on Android 11
+      # and below) and an explicit modern pair are injected here so the
+      # manifest is correct no matter what the plugin ships.
+      # Idempotent: any permission already present is skipped.
+      - name: Declare Bluetooth permissions in the Android manifest
+        run: |
+          set -e
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          test -f "$MANIFEST"
+          for PERM in android.permission.BLUETOOTH_SCAN android.permission.BLUETOOTH_CONNECT android.permission.BLUETOOTH android.permission.BLUETOOTH_ADMIN android.permission.ACCESS_FINE_LOCATION; do
+            if grep -q "$PERM" "$MANIFEST"; then
+              echo "already declared: $PERM"
+            else
+              sed -i "s|</manifest>|    <uses-permission android:name=\"$PERM\" />\n</manifest>|" "$MANIFEST"
+              echo "declared: $PERM"
+            fi
+          done
+          grep "uses-permission" "$MANIFEST"
+
+      - name: Build the debug APK (always — installs with no keystore)
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarmhub-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      # The release APK is signed with Jeramy's own keystore, supplied
+      # through GitHub secrets (SWARMHUB_*). Until those secrets exist
+      # this is skipped and the debug APK is the installable one.
+      - name: Check for signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.SWARMHUB_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No SWARMHUB_KEYSTORE_BASE64 secret — skipping the signed release APK."
+          fi
+
+      - name: Build the signed release APK
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.SWARMHUB_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SWARMHUB_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SWARMHUB_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SWARMHUB_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/swarmhub-release.keystore"
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/swarmhub-release.keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Upload the signed release APK
+        if: steps.signing.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarmhub-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      # Manual runs publish the v0.1 GitHub Release: the signed release
+      # APK when signing secrets exist, otherwise the debug APK (still
+      # installable). The file is renamed to SwarmHub.apk for the
+      # Release page.
+      - name: Prepare the release APK
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p build
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk build/SwarmHub.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk build/SwarmHub.apk
+          fi
+          ls -la build
+
+      - name: Publish the v0.1 GitHub Release
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1
+          name: Swarm Hub v0.1
+          body: |
+            Swarm Hub v0.1 — first build. Pair a MeshCore companion node
+            over Bluetooth LE and text over the LoRa mesh. Chats live on
+            the phone only. See BUILD-NOTES.md for what is verified and
+            what still needs a physical node.
+          files: build/SwarmHub.apk
+          fail_on_unmatched_files: true

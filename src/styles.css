@@ -1,0 +1,96 @@
+:root {
+  --bg: #0d1117;
+  --card: #161b22;
+  --border: #2b3442;
+  --text: #e6edf3;
+  --muted: #8b98a9;
+  --accent: #f5b301;
+  --accent-text: #1a1400;
+  --danger: #e5534b;
+  --ok: #3fb950;
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 16px;
+}
+.app { display: flex; flex-direction: column; height: 100%; }
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 14px; border-bottom: 1px solid var(--border);
+  padding-top: calc(10px + env(safe-area-inset-top));
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-mark { font-size: 26px; }
+.brand-name { font-weight: 700; font-size: 18px; }
+.brand-sub { color: var(--muted); font-size: 12px; }
+.conn-pill {
+  font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
+  white-space: nowrap; color: var(--muted);
+}
+.conn-pill.on { color: var(--ok); border-color: var(--ok); }
+.conn-pill.busy { color: var(--accent); border-color: var(--accent); }
+.main { flex: 1; overflow-y: auto; padding: 14px; }
+h2 { margin: 4px 0 12px; font-size: 20px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px; margin: 12px 0;
+}
+.card.warn { border-color: var(--accent); }
+.kv { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; }
+.kv span { color: var(--muted); }
+.kv code { font-size: 12px; word-break: break-all; }
+button { font: inherit; cursor: pointer; }
+button.primary {
+  background: var(--accent); color: var(--accent-text); border: none; border-radius: 10px;
+  padding: 12px 18px; font-weight: 700; width: 100%; margin: 8px 0;
+}
+button.primary:disabled { opacity: 0.5; }
+button.ghost {
+  background: transparent; color: var(--text); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 14px; margin: 4px 0;
+}
+button.ghost.danger { color: var(--danger); border-color: var(--danger); width: 100%; margin-top: 10px; }
+.device-list, .convo-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+button.device, button.convo {
+  text-align: left; background: var(--card); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px; color: var(--text); display: flex; flex-direction: column; gap: 2px;
+}
+.device-name, .convo-name { font-weight: 700; }
+.device-meta, .convo-type { color: var(--muted); font-size: 12px; }
+.convo-last { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.convo-time { color: var(--muted); font-size: 12px; }
+.thread { display: flex; flex-direction: column; height: 100%; }
+.thread-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.thread-name { font-weight: 700; }
+.thread-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.bubble { max-width: 82%; padding: 9px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); }
+.bubble.out { align-self: flex-end; background: #2b2103; border-color: var(--accent); }
+.bubble.in { align-self: flex-start; }
+.bubble-meta { color: var(--muted); font-size: 11px; margin-top: 3px; text-align: right; }
+.compose { display: flex; gap: 8px; padding-top: 8px; }
+.compose input { flex: 1; }
+.compose button.primary { width: auto; margin: 0; }
+input {
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+  color: var(--text); padding: 11px 12px; font: inherit; width: 100%;
+}
+.row { display: flex; gap: 8px; align-items: center; }
+.row button.primary { width: auto; margin: 0; }
+.field-label { font-weight: 700; display: block; margin-bottom: 4px; }
+a { color: var(--accent); }
+.tabbar {
+  display: flex; border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tabbar button {
+  flex: 1; background: transparent; border: none; color: var(--muted);
+  padding: 12px 4px; font-size: 14px;
+}
+.tabbar button.active { color: var(--accent); font-weight: 700; }
